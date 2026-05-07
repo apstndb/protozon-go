@@ -337,3 +337,59 @@ func TestEncodeFlattenExceedsMaxDepth(t *testing.T) {
 		t.Errorf("Encode(depth6 inline) = %q, want %q", got, want)
 	}
 }
+
+func TestEncodeDeltaEncoding(t *testing.T) {
+	// Sequential integer column should use delta encoding
+	input := []any{
+		map[string]any{"id": 1, "name": "Alice"},
+		map[string]any{"id": 2, "name": "Bob"},
+		map[string]any{"id": 3, "name": "Carol"},
+		map[string]any{"id": 4, "name": "David"},
+		map[string]any{"id": 5, "name": "Eve"},
+	}
+	got, err := Encode(input)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	wantLines := []string{
+		"@(5):id:delta,name",
+		"1,Alice",
+		"+1,Bob",
+		"+1,Carol",
+		"+1,David",
+		"+1,Eve",
+	}
+	want := strings.Join(wantLines, "\n")
+	if got != want {
+		t.Errorf("Encode(delta) = %q, want %q", got, want)
+	}
+}
+
+func TestEncodeDictionaryCompression(t *testing.T) {
+	// Repeated string column should use dictionary compression
+	input := []any{
+		map[string]any{"id": 1, "name": "Alice", "status": "active"},
+		map[string]any{"id": 2, "name": "Bob", "status": "inactive"},
+		map[string]any{"id": 3, "name": "Carol", "status": "active"},
+		map[string]any{"id": 4, "name": "David", "status": "pending"},
+		map[string]any{"id": 5, "name": "Eve", "status": "active"},
+		map[string]any{"id": 6, "name": "Frank", "status": "inactive"},
+		map[string]any{"id": 7, "name": "Grace", "status": "active"},
+		map[string]any{"id": 8, "name": "Henry", "status": "pending"},
+		map[string]any{"id": 9, "name": "Ivy", "status": "active"},
+		map[string]any{"id": 10, "name": "Jack", "status": "inactive"},
+	}
+	got, err := Encode(input)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	// Dictionary definition should appear before table header
+	// Values should be replaced with indices
+	if !strings.Contains(got, "status[3]:") {
+		t.Errorf("expected dictionary definition, got %q", got)
+	}
+	if !strings.Contains(got, "@(10):") {
+		t.Errorf("expected table header, got %q", got)
+	}
+	t.Logf("Dictionary compressed:\n%s", got)
+}

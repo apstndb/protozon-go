@@ -256,26 +256,64 @@ func (e *Encoder) encodeTable(key string, arr []Value) ([]string, error) {
 		}
 	}
 
+	// Analyze columns for delta encoding and dictionary compression
 	var lines []string
+	var deltaCols []string
+	var dictCols []string
+	for _, col := range coreCols {
+		if e.isDeltaColumn(flatRows, col) {
+			deltaCols = append(deltaCols, col)
+		} else if e.isDictionaryColumn(flatRows, col) {
+			dictCols = append(dictCols, col)
+		}
+	}
+
+	// Write dictionary definitions before table header
+	for _, col := range dictCols {
+		dict := e.buildDictionary(flatRows, col)
+		quoted := make([]string, len(dict))
+		for i, v := range dict {
+			quoted[i] = quoteString(v)
+		}
+		lines = append(lines, fmt.Sprintf("%s[%d]:%s", col, len(dict), strings.Join(quoted, ",")))
+	}
+
 	var header string
 	if key != "" {
 		header = key + ":"
 	}
-	header += fmt.Sprintf("@(%d):%s", len(arr), strings.Join(coreCols, ","))
+	header += fmt.Sprintf("@(%d):", len(arr))
+
+	// Build column list with delta markers and dict columns first
+	var colDefs []string
+	for _, col := range coreCols {
+		if contains(deltaCols, col) {
+			colDefs = append(colDefs, col+":delta")
+		} else {
+			colDefs = append(colDefs, col)
+		}
+	}
+	header += strings.Join(colDefs, ",")
 	lines = append(lines, header)
 
-	for _, row := range flatRows {
-		tokens := make([]string, len(coreCols))
-		for i, col := range coreCols {
-			val, ok := row[col]
-			if !ok {
-				tokens[i] = "null"
+	for i, row := range flatRows {
+		var tokens []string
+		for _, col := range coreCols {
+			if contains(deltaCols, col) {
+				tokens = append(tokens, e.encodeDeltaValue(flatRows, i, col))
+			} else if contains(dictCols, col) {
+				tokens = append(tokens, e.encodeDictValue(flatRows, col, row))
 			} else {
-				s, err := e.encodeTableCell(val)
-				if err != nil {
-					return nil, err
+				val, ok := row[col]
+				if !ok {
+					tokens = append(tokens, "null")
+				} else {
+					s, err := e.encodeTableCell(val)
+					if err != nil {
+						return nil, err
+					}
+					tokens = append(tokens, s)
 				}
-				tokens[i] = s
 			}
 		}
 		for _, col := range optionalCols {
@@ -312,6 +350,194 @@ func isScalar(v Value) bool {
 		return true
 	}
 	return false
+}
+
+func contains(slice []string, item string) bool {
+	for _, s := range slice {
+		if s == item {
+			return true
+		}
+	}
+	return false
+}
+
+// isDeltaColumn checks if a column is suitable for delta encoding.
+// All values must be integers, there must be at least 5 values,
+// and the average absolute delta must be less than 1000.
+func (e *Encoder) isDeltaColumn(rows []map[string]Value, col string) bool {
+	if len(rows) < 5 {
+		return false
+	}
+	var first int64
+	var hasFirst bool
+	var totalDelta int64
+	var count int
+	for _, row := range rows {
+		val, ok := row[col]
+		if !ok {
+			continue
+		}
+		var n int64
+		switch v := val.(type) {
+		case int:
+			n = int64(v)
+		case int8:
+			n = int64(v)
+		case int16:
+			n = int64(v)
+		case int32:
+			n = int64(v)
+		case int64:
+			n = v
+		case uint:
+			n = int64(v)
+		case uint8:
+			n = int64(v)
+		case uint16:
+			n = int64(v)
+		case uint32:
+			n = int64(v)
+		case uint64:
+			n = int64(v)
+		default:
+			return false
+		}
+		if !hasFirst {
+			first = n
+			hasFirst = true
+		} else {
+			delta := n - first
+			if delta < 0 {
+				delta = -delta
+			}
+			totalDelta += delta
+			count++
+			first = n
+		}
+	}
+	if count < 4 {
+		return false
+	}
+	avgDelta := float64(totalDelta) / float64(count)
+	return avgDelta < 1000
+}
+
+// encodeDeltaValue returns the delta-encoded value for the given row and column.
+func (e *Encoder) encodeDeltaValue(rows []map[string]Value, rowIdx int, col string) string {
+	var prev int64
+	var hasPrev bool
+	for i := 0; i <= rowIdx; i++ {
+		val, ok := rows[i][col]
+		if !ok {
+			continue
+		}
+		var n int64
+		switch v := val.(type) {
+		case int:
+			n = int64(v)
+		case int8:
+			n = int64(v)
+		case int16:
+			n = int64(v)
+		case int32:
+			n = int64(v)
+		case int64:
+			n = v
+		case uint:
+			n = int64(v)
+		case uint8:
+			n = int64(v)
+		case uint16:
+			n = int64(v)
+		case uint32:
+			n = int64(v)
+		case uint64:
+			n = int64(v)
+		}
+		if !hasPrev {
+			prev = n
+			hasPrev = true
+			if i == rowIdx {
+				return strconv.FormatInt(n, 10)
+			}
+		} else {
+			if i == rowIdx {
+				delta := n - prev
+				if delta >= 0 {
+					return fmt.Sprintf("+%d", delta)
+				}
+				return strconv.FormatInt(delta, 10)
+			}
+			prev = n
+		}
+	}
+	return "null"
+}
+
+// isDictionaryColumn checks if a column is suitable for dictionary compression.
+// All values must be strings, there must be at least 10 values,
+// and the number of unique values must be <= 10.
+func (e *Encoder) isDictionaryColumn(rows []map[string]Value, col string) bool {
+	if len(rows) < 10 {
+		return false
+	}
+	unique := make(map[string]struct{})
+	stringCount := 0
+	for _, row := range rows {
+		val, ok := row[col]
+		if !ok {
+			continue
+		}
+		s, isStr := val.(string)
+		if !isStr {
+			return false
+		}
+		unique[s] = struct{}{}
+		stringCount++
+	}
+	if stringCount < 10 {
+		return false
+	}
+	return len(unique) <= 10
+}
+
+// buildDictionary returns the sorted unique string values for a column.
+func (e *Encoder) buildDictionary(rows []map[string]Value, col string) []string {
+	unique := make(map[string]struct{})
+	for _, row := range rows {
+		val, ok := row[col]
+		if !ok {
+			continue
+		}
+		if s, isStr := val.(string); isStr {
+			unique[s] = struct{}{}
+		}
+	}
+	result := make([]string, 0, len(unique))
+	for s := range unique {
+		result = append(result, s)
+	}
+	sort.Strings(result)
+	return result
+}
+
+// encodeDictValue returns the dictionary index for the given row and column.
+func (e *Encoder) encodeDictValue(rows []map[string]Value, col string, row map[string]Value) string {
+	dict := e.buildDictionary(rows, col)
+	val, ok := row[col]
+	if !ok {
+		return "null"
+	}
+	s, isStr := val.(string)
+	if !isStr {
+		return "null"
+	}
+	for i, v := range dict {
+		if v == s {
+			return strconv.Itoa(i)
+		}
+	}
+	return "null"
 }
 
 func (e *Encoder) encodeInlineValue(v Value) (string, error) {
