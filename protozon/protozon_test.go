@@ -35,6 +35,23 @@ func TestMarshalPerson(t *testing.T) {
 	if !strings.Contains(got, "tags[go,proto]") {
 		t.Errorf("expected tags array")
 	}
+
+	dec := &testdata.Person{}
+	if err := Unmarshal([]byte(got), dec); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if dec.GetName() != "Alice" {
+		t.Errorf("name = %v", dec.GetName())
+	}
+	if dec.GetAge() != 30 {
+		t.Errorf("age = %v", dec.GetAge())
+	}
+	if !dec.GetActive() {
+		t.Errorf("active = %v", dec.GetActive())
+	}
+	if len(dec.GetTags()) != 2 || dec.GetTags()[0] != "go" || dec.GetTags()[1] != "proto" {
+		t.Fatalf("tags = %v", dec.GetTags())
+	}
 }
 
 func TestMarshalCompany(t *testing.T) {

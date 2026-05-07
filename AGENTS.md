@@ -22,17 +22,38 @@ zon.Encode (ZON-specific formatting)
 ZON text
 ```
 
+Decode (reverse of the last stage for compact ZON):
+
+```
+ZON text
+    |
+    v
+zon.Decode → map[string]any / []any / scalars
+    |
+    v
+protoreflect (populate fields)
+    |
+    v
+proto.Message
+```
+
+`google.protobuf.Any` in ZON must use the `{type_url, value}` object form (base64 `value`); the embedded-only encoding produced by `Marshal` for known inner types cannot be unmarshaled back into `Any` without extra type information.
+
 ## Directory Layout
 
 ```
 .
 ├── go.mod                    # Module: github.com/apstndb/protozon-go
-├── zon/                      # Low-level ZON encoder package
+├── zon/                      # Low-level ZON encoder and decoder
 │   ├── zon.go                # Core encoding logic
-│   └── zon_test.go           # Encoder tests
-├── protozon/                 # Protobuf-to-ZON converter
+│   ├── decode.go             # Decode / Unmarshal (compact ZON → Go values)
+│   ├── zon_test.go           # Encoder tests
+│   └── decode_test.go        # Decoder and round-trip tests
+├── protozon/                 # Protobuf ↔ ZON
 │   ├── protozon.go           # Marshal, MarshalOptions, WKT support
-│   └── protozon_test.go      # Converter tests
+│   ├── unmarshal.go          # Unmarshal, UnmarshalOptions
+│   ├── protozon_test.go      # Marshal tests
+│   └── unmarshal_test.go     # Unmarshal round-trip tests
 ├── testdata/                 # Protobuf test fixtures
 │   └── example.proto         # Shared test protos
 └── README.md                 # Public-facing documentation
@@ -87,9 +108,7 @@ go test ./...
 
 ## Release History
 
-- **v0.1.0** — Initial release with direct protoreflect→ZON conversion, WKT support,
-  tabular/sparse arrays, colon-less nesting, and key normalization for `structpb.Struct`
-  and `map<string, ...>` fields.
+- **v0.1.0** — Proof-of-concept release: `protozon.Marshal` / `Unmarshal`, `zon.Encode` / `Decode` (compact ZON), tabular/sparse arrays with delta/dictionary columns, colon-less nesting, WKT handling, and key normalization for `structpb.Struct` and `map<string, ...>` fields. See README for PoC status.
 
 ## Related Projects
 
