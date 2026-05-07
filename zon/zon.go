@@ -33,6 +33,20 @@ func Encode(v Value) (string, error) {
 	return (&Encoder{}).Encode(v)
 }
 
+// EncodingMode selects the output style for ZON encoding.
+type EncodingMode string
+
+const (
+	// ModeCompact uses maximum token compression (T/F, tables, dictionary compression).
+	// This is the default mode.
+	ModeCompact EncodingMode = "compact"
+	// ModeLLMOptimized uses true/false instead of T/F and disables dictionary
+	// compression for better LLM comprehension.
+	ModeLLMOptimized EncodingMode = "llm-optimized"
+	// ModeReadable produces indented, human-friendly output.
+	ModeReadable EncodingMode = "readable"
+)
+
 // Encoder encodes Go values as ZON.
 type Encoder struct {
 	// AllowQuotedKeys permits object keys that do not match the unquoted key
@@ -45,6 +59,20 @@ type Encoder struct {
 	// Objects nested deeper than this are kept inline in the cell.
 	// A value of 0 disables flattening. Default is 5.
 	FlattenMaxDepth int
+
+	// Mode selects the encoding style. Default is ModeCompact.
+	Mode EncodingMode
+
+	// Version embeds ZON version metadata in the output.
+	// When non-empty, a __zon_version__ key is added to the root object.
+	Version string
+
+	// SchemaID is the schema identifier used with Version.
+	SchemaID string
+
+	// Indent is the indentation string for readable mode.
+	// Default is two spaces.
+	Indent string
 }
 
 func (e *Encoder) maxDepth() int {
@@ -82,6 +110,11 @@ func (e *Encoder) encodeRoot(v Value) (string, error) {
 }
 
 func (e *Encoder) encodeRootObject(obj map[string]Value) (string, error) {
+	// Embed version metadata if requested
+	if e.Version != "" && !e.hasVersion(obj) {
+		obj = e.embedVersion(obj)
+	}
+
 	var metadataKeys []string
 	var tableKeys []string
 
@@ -98,6 +131,11 @@ func (e *Encoder) encodeRootObject(obj map[string]Value) (string, error) {
 
 	sort.Strings(metadataKeys)
 	sort.Strings(tableKeys)
+
+	// Readable mode: use indented block format
+	if e.Mode == ModeReadable {
+		return e.encodeReadableObject(obj, metadataKeys, tableKeys, 0)
+	}
 
 	var lines []string
 
@@ -134,6 +172,113 @@ func (e *Encoder) encodeRootObject(obj map[string]Value) (string, error) {
 	}
 
 	return strings.Join(lines, "\n"), nil
+}
+
+func (e *Encoder) hasVersion(obj map[string]Value) bool {
+	_, ok := obj["__zon_version__"]
+	return ok
+}
+
+func (e *Encoder) embedVersion(obj map[string]Value) map[string]Value {
+	versioned := make(map[string]Value, len(obj)+1)
+	versioned["__zon_version__"] = map[string]Value{
+		"version":   e.Version,
+		"schema_id": e.SchemaID,
+	}
+	for k, v := range obj {
+		versioned[k] = v
+	}
+	return versioned
+}
+
+func (e *Encoder) encodeReadableObject(obj map[string]Value, metadataKeys, tableKeys []string, indent int) (string, error) {
+	pad := e.indent(indent)
+	var lines []string
+
+	for _, k := range metadataKeys {
+		v := obj[k]
+		kQuoted, err := e.encodeKey(k)
+		if err != nil {
+			return "", err
+		}
+		if childObj, isObj := v.(map[string]Value); isObj {
+			lines = append(lines, pad+kQuoted+":")
+			childLines, err := e.encodeReadableBlock(childObj, indent+1)
+			if err != nil {
+				return "", err
+			}
+			lines = append(lines, childLines...)
+		} else if arr, isArr := v.([]Value); isArr {
+			lines = append(lines, pad+kQuoted+":")
+			for _, item := range arr {
+				itemStr, err := e.encodeInlineValue(item)
+				if err != nil {
+					return "", err
+				}
+				lines = append(lines, pad+e.indent(1)+"- "+itemStr)
+			}
+		} else {
+			s, err := e.encodeInlineValue(v)
+			if err != nil {
+				return "", err
+			}
+			lines = append(lines, pad+kQuoted+":"+s)
+		}
+	}
+
+	for _, k := range tableKeys {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		arr := obj[k].([]Value)
+		tableLines, err := e.encodeTable(k, arr)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, tableLines...)
+	}
+
+	return strings.Join(lines, "\n"), nil
+}
+
+func (e *Encoder) encodeReadableBlock(obj map[string]Value, indent int) ([]string, error) {
+	pad := e.indent(indent)
+	var lines []string
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := obj[k]
+		kQuoted, err := e.encodeKey(k)
+		if err != nil {
+			return nil, err
+		}
+		if childObj, isObj := v.(map[string]Value); isObj {
+			lines = append(lines, pad+kQuoted+":")
+			childLines, err := e.encodeReadableBlock(childObj, indent+1)
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, childLines...)
+		} else {
+			s, err := e.encodeInlineValue(v)
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, pad+kQuoted+":"+s)
+		}
+	}
+	return lines, nil
+}
+
+func (e *Encoder) indent(level int) string {
+	indent := e.Indent
+	if indent == "" {
+		indent = "  "
+	}
+	return strings.Repeat(indent, level)
 }
 
 func (e *Encoder) encodeKey(k string) (string, error) {
@@ -547,7 +692,7 @@ func (e *Encoder) encodeInlineValue(v Value) (string, error) {
 	case []Value:
 		return e.encodeInlineArray(val)
 	default:
-		return encodeScalar(v)
+		return e.formatScalar(v)
 	}
 }
 
@@ -590,15 +735,29 @@ func (e *Encoder) encodeInlineArray(arr []Value) (string, error) {
 	return "[" + strings.Join(items, ",") + "]", nil
 }
 
+func (e *Encoder) formatBool(b bool) string {
+	if e.Mode == ModeLLMOptimized {
+		if b {
+			return "true"
+		}
+		return "false"
+	}
+	if b {
+		return "T"
+	}
+	return "F"
+}
+
 func encodeScalar(v Value) (string, error) {
+	return (&Encoder{}).formatScalar(v)
+}
+
+func (e *Encoder) formatScalar(v Value) (string, error) {
 	switch val := v.(type) {
 	case nil:
 		return "null", nil
 	case bool:
-		if val {
-			return "T", nil
-		}
-		return "F", nil
+		return e.formatBool(val), nil
 	case int:
 		return strconv.FormatInt(int64(val), 10), nil
 	case int8:

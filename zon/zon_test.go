@@ -393,3 +393,71 @@ func TestEncodeDictionaryCompression(t *testing.T) {
 	}
 	t.Logf("Dictionary compressed:\n%s", got)
 }
+
+func TestEncodeLLMOptimizedMode(t *testing.T) {
+	input := map[string]any{
+		"active": true,
+		"name":   "Alice",
+	}
+	enc := &Encoder{Mode: ModeLLMOptimized}
+	got, err := enc.Encode(input)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	wantLines := []string{
+		"active:true",
+		"name:Alice",
+	}
+	want := strings.Join(wantLines, "\n")
+	if got != want {
+		t.Errorf("Encode(llm-optimized) = %q, want %q", got, want)
+	}
+}
+
+func TestEncodeReadableMode(t *testing.T) {
+	input := map[string]any{
+		"config": map[string]any{
+			"database": map[string]any{
+				"host": "localhost",
+				"port": 5432,
+			},
+		},
+	}
+	enc := &Encoder{Mode: ModeReadable}
+	got, err := enc.Encode(input)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	wantLines := []string{
+		"config:",
+		"  database:",
+		"    host:localhost",
+		"    port:5432",
+	}
+	want := strings.Join(wantLines, "\n")
+	if got != want {
+		t.Errorf("Encode(readable) = %q, want %q", got, want)
+	}
+}
+
+func TestEncodeVersioning(t *testing.T) {
+	input := map[string]any{
+		"name": "Alice",
+		"age":  30,
+	}
+	enc := &Encoder{Version: "1.0.0", SchemaID: "user-schema"}
+	got, err := enc.Encode(input)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
+	if !strings.Contains(got, "__zon_version__") {
+		t.Errorf("expected __zon_version__ in output, got %q", got)
+	}
+	if !strings.Contains(got, "version:1.0.0") {
+		t.Errorf("expected version 1.0.0 in output, got %q", got)
+	}
+	if !strings.Contains(got, "schema_id:user-schema") {
+		t.Errorf("expected schema_id in output, got %q", got)
+	}
+	t.Logf("Versioned output:\n%s", got)
+}
