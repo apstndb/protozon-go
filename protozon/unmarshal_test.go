@@ -168,6 +168,17 @@ func TestUnmarshalNormalizeKeysRoundTrip(t *testing.T) {
 	}
 }
 
+func TestUnmarshalEnumAcceptsLegacyNumber(t *testing.T) {
+	z := "name:A\nage:1\nactive:T\nstatus:1\ntags[go]\n"
+	p := &testdata.Person{}
+	if err := Unmarshal([]byte(z), p); err != nil {
+		t.Fatal(err)
+	}
+	if p.GetStatus() != testdata.Status_STATUS_ACTIVE {
+		t.Fatalf("status = %v", p.GetStatus())
+	}
+}
+
 func TestUnmarshalEmptyInputClears(t *testing.T) {
 	p := &testdata.Person{Name: "X"}
 	if err := Unmarshal([]byte("   "), p); err != nil {

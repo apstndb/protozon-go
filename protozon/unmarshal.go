@@ -368,15 +368,25 @@ func (o UnmarshalOptions) coerceSingular(fd protoreflect.FieldDescriptor, v any)
 		}
 		return protoreflect.ValueOfBytes(b), nil
 	case protoreflect.EnumKind:
-		num, err := toInt64(v)
-		if err != nil {
-			return protoreflect.Value{}, err
+		// ProtoJSON: enum values are strings (names). Numbers are still accepted for decoding.
+		switch x := v.(type) {
+		case string:
+			ed := fd.Enum().Values().ByName(protoreflect.Name(x))
+			if ed == nil {
+				return protoreflect.Value{}, fmt.Errorf("invalid enum name %q for %s", x, fd.Enum().FullName())
+			}
+			return protoreflect.ValueOfEnum(ed.Number()), nil
+		default:
+			num, err := toInt64(v)
+			if err != nil {
+				return protoreflect.Value{}, fmt.Errorf("enum: want name string or integer, got %T", v)
+			}
+			ed := fd.Enum().Values().ByNumber(protoreflect.EnumNumber(num))
+			if ed == nil {
+				return protoreflect.Value{}, fmt.Errorf("invalid enum number %d for %s", num, fd.Enum().FullName())
+			}
+			return protoreflect.ValueOfEnum(ed.Number()), nil
 		}
-		ed := fd.Enum().Values().ByNumber(protoreflect.EnumNumber(num))
-		if ed == nil {
-			return protoreflect.Value{}, fmt.Errorf("invalid enum number %d for %s", num, fd.Enum().FullName())
-		}
-		return protoreflect.ValueOfEnum(ed.Number()), nil
 	case protoreflect.MessageKind, protoreflect.GroupKind:
 		nm := fd.Message()
 		sub, err := newMutableMessage(nm)

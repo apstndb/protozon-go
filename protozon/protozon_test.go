@@ -35,6 +35,9 @@ func TestMarshalPerson(t *testing.T) {
 	if !strings.Contains(got, "tags[go,proto]") {
 		t.Errorf("expected tags array")
 	}
+	if !strings.Contains(got, "status:STATUS_ACTIVE") {
+		t.Errorf("expected protojson-style enum name in ZON, got %q", got)
+	}
 
 	dec := &testdata.Person{}
 	if err := Unmarshal([]byte(got), dec); err != nil {

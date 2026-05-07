@@ -108,6 +108,7 @@ go test ./...
 
 ## Release History
 
+- **v0.1.1** — Bug fix: emit enums as symbolic names (ProtoJSON default mapping per [JSON mapping](https://protobuf.dev/programming-guides/json/)); `Unmarshal` accepts names and legacy numeric values.
 - **v0.1.0** — Proof-of-concept release: `protozon.Marshal` / `Unmarshal`, `zon.Encode` / `Decode` (compact ZON), tabular/sparse arrays with delta/dictionary columns, colon-less nesting, WKT handling, and key normalization for `structpb.Struct` and `map<string, ...>` fields. See README for PoC status.
 
 ## Related Projects

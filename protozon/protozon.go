@@ -1,5 +1,7 @@
 // Package protozon converts protocol buffer messages to the ZON format
-// without an intermediate JSON representation.
+// without an intermediate JSON representation. Scalar mapping follows the
+// Protocol Buffers JSON Mapping where applicable (for example, enum values
+// are emitted as their symbolic names, not numeric wire values).
 package protozon
 
 import (
@@ -199,7 +201,13 @@ func (o MarshalOptions) marshalSingular(fd protoreflect.FieldDescriptor, v proto
 	case protoreflect.MessageKind, protoreflect.GroupKind:
 		return o.marshalMessage(v.Message())
 	case protoreflect.EnumKind:
-		return int32(v.Enum()), nil
+		// ProtoJSON mapping: enums are JSON strings holding the enum value's name.
+		num := v.Enum()
+		ev := fd.Enum().Values().ByNumber(num)
+		if ev == nil {
+			return nil, fmt.Errorf("protozon: unknown enum number %d for %s", num, fd.Enum().FullName())
+		}
+		return string(ev.Name()), nil
 	default:
 		return nil, fmt.Errorf("protozon: unsupported field kind %v", fd.Kind())
 	}
